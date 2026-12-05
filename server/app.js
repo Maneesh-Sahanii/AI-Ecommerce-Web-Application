@@ -14,6 +14,7 @@ import reviewRouter from './routes/reviewRoutes.js';
 import paymentRouter from './routes/paymentRoutes.js';
 import orderRouter from './routes/orderRoutes.js';
 import adminRouter from './routes/adminRoutes.js';
+import aiRouter from './routes/aiRoutes.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -52,6 +53,7 @@ app.use('/api/v1/products', reviewRouter);
 app.use('/api/v1/payments', paymentRouter);
 app.use('/api/v1/orders', orderRouter);
 app.use('/api/v1/admin', adminRouter);
+app.use('/api/v1/ai', aiRouter);
 // errorMiddleware must always be last — it only catches errors from
 // routes registered above it.
 app.use(errorMiddleware);

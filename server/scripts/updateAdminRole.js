@@ -1,4 +1,4 @@
-import database from "./database/db.js";
+import database from "../database/db.js";
 
 async function setAdminRole() {
     try {
@@ -6,7 +6,7 @@ async function setAdminRole() {
         
         const updateResult = await database.query(
             "UPDATE users SET role = $1 WHERE email = $2 RETURNING id, email, role",
-            ["admin", "admin@test.com"]
+            ["admin", "admin2@test.com"]
         );
         
         if (updateResult.rows.length > 0) {
