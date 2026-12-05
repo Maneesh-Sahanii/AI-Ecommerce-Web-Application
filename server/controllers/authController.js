@@ -1,8 +1,10 @@
+import crypto from "crypto";
 import ErrorHandler from "../middlewares/errorMiddleware.js";
 import { catchAsyncErrors } from "../middlewares/catchAsynError.js";
 import database from "../database/db.js";
 import bcrypt from "bcryptjs";
 import { sendToken } from "../utils/jwtToken.js";
+import sendEmail from "../utils/sendEmail.js";
 
 export const registerUser = catchAsyncErrors(async (req, res, next) => {
     const { name, email, password } = req.body;
@@ -75,4 +77,96 @@ export const logout = catchAsyncErrors(async (req, res, next) => {
             success: true,
             message: "Logged out successfully",
         });
+});
+
+export const forgotPassword = catchAsyncErrors(async (req, res, next) => {
+    const { email } = req.body ?? {};
+    if (!email) {
+        return next(new ErrorHandler("Please provide your email", 400));
+    }
+
+    const result = await database.query(
+        "SELECT id, email FROM users WHERE email = $1",
+        [email]
+    );
+    const user = result.rows[0];
+    const responseMessage = "If this email is registered, a reset link has been sent";
+
+    if (!user) {
+        return res.status(200).json({ success: true, message: responseMessage });
+    }
+
+    const rawToken = crypto.randomBytes(20).toString("hex");
+    const hashedToken = crypto.createHash("sha256").update(rawToken).digest("hex");
+
+    await database.query(
+        `UPDATE users
+         SET reset_password_token = $1,
+             reset_password_expires = NOW() + interval '15 minutes'
+         WHERE id = $2`,
+        [hashedToken, user.id]
+    );
+
+    const resetUrl = `${process.env.FRONTEND_URL}/password/reset/${rawToken}`;
+    try {
+        await sendEmail({
+            email: user.email,
+            subject: "Password Reset",
+            message: `Use this link to reset your password:\n\n${resetUrl}\n\nThis link expires in 15 minutes.`,
+        });
+    } catch (err) {
+        console.error("Email error:", err.message);
+        await database.query(
+            `UPDATE users
+             SET reset_password_token = NULL,
+                 reset_password_expires = NULL
+             WHERE id = $1 AND reset_password_token = $2`,
+            [user.id, hashedToken]
+        );
+        return next(new ErrorHandler("Email could not be sent, please try again", 500));
+    }
+
+    return res.status(200).json({ success: true, message: responseMessage });
+});
+
+export const resetPassword = catchAsyncErrors(async (req, res, next) => {
+    const { token } = req.params;
+    const { password, confirmPassword } = req.body ?? {};
+
+    if (!token || !password || !confirmPassword) {
+        return next(
+            new ErrorHandler("Please provide token, password and confirm password", 400)
+        );
+    }
+    if (password !== confirmPassword) {
+        return next(new ErrorHandler("Passwords do not match", 400));
+    }
+    if (typeof password !== "string" || password.length < 8) {
+        return next(new ErrorHandler("Password must be at least 8 characters long", 400));
+    }
+
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
+    const result = await database.query(
+        `SELECT * FROM users
+         WHERE reset_password_token = $1 AND reset_password_expires > NOW()`,
+        [hashedToken]
+    );
+    const user = result.rows[0];
+    if (!user) {
+        return next(new ErrorHandler("Reset token is invalid or has expired", 400));
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+    const updateResult = await database.query(
+        `UPDATE users
+         SET password = $1,
+             reset_password_token = NULL,
+             reset_password_expires = NULL,
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [hashedPassword, user.id]
+    );
+
+    sendToken(updateResult.rows[0], 200, "Password reset successful", res);
 });
