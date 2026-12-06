@@ -170,3 +170,121 @@ export const resetPassword = catchAsyncErrors(async (req, res, next) => {
 
     sendToken(updateResult.rows[0], 200, "Password reset successful", res);
 });
+
+export const updatePassword = catchAsyncErrors(async (req, res, next) => {
+    const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+        return next(
+            new ErrorHandler(
+                "Please provide current password, new password and confirm password",
+                400
+            )
+        );
+    }
+    if (newPassword !== confirmPassword) {
+        return next(new ErrorHandler("Passwords do not match", 400));
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+        return next(new ErrorHandler("Password must be at least 8 characters long", 400));
+    }
+    if (newPassword === currentPassword) {
+        return next(
+            new ErrorHandler("New password must be different from current password", 400)
+        );
+    }
+
+    const isCurrentPasswordMatched = await bcrypt.compare(
+        currentPassword,
+        req.user.password
+    );
+    if (!isCurrentPasswordMatched) {
+        return next(new ErrorHandler("Current password is incorrect", 401));
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    const result = await database.query(
+        `UPDATE users
+         SET password = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [hashedPassword, req.user.id]
+    );
+
+    sendToken(result.rows[0], 200, "Password updated successfully", res);
+});
+
+export const updateProfile = catchAsyncErrors(async (req, res, next) => {
+    const { name, email } = req.body ?? {};
+    let updatedName = name;
+    let updatedEmail = email;
+
+    if (name !== undefined) {
+        if (typeof name !== "string") {
+            return next(
+                new ErrorHandler("Name must be a string of at least 5 characters", 400)
+            );
+        }
+        updatedName = name.trim();
+        if (updatedName.length < 5) {
+            return next(
+                new ErrorHandler("Name must be a string of at least 5 characters", 400)
+            );
+        }
+    }
+
+    if (email !== undefined) {
+        if (typeof email !== "string") {
+            return next(new ErrorHandler("Please provide a valid email", 400));
+        }
+        updatedEmail = email.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedEmail)) {
+            return next(new ErrorHandler("Please provide a valid email", 400));
+        }
+    }
+
+    if (name === undefined && email === undefined) {
+        return next(new ErrorHandler("Nothing to update", 400));
+    }
+
+    if (email !== undefined) {
+        const existingEmail = await database.query(
+            "SELECT id FROM users WHERE email = $1 AND id <> $2",
+            [updatedEmail, req.user.id]
+        );
+        if (existingEmail.rows.length > 0) {
+            return next(new ErrorHandler("Email already in use", 400));
+        }
+    }
+
+    const updates = [];
+    const values = [];
+    let parameterIndex = 1;
+
+    if (updatedName !== undefined) {
+        updates.push(`name = $${parameterIndex++}`);
+        values.push(updatedName);
+    }
+    if (updatedEmail !== undefined) {
+        updates.push(`email = $${parameterIndex++}`);
+        values.push(updatedEmail);
+    }
+
+    updates.push("updated_at = NOW()");
+    values.push(req.user.id);
+
+    const result = await database.query(
+        `UPDATE users
+         SET ${updates.join(", ")}
+         WHERE id = $${parameterIndex}
+         RETURNING *`,
+        values
+    );
+    const { password, ...user } = result.rows[0];
+
+    res.status(200).json({
+        success: true,
+        message: "Profile updated successfully",
+        user,
+    });
+});
